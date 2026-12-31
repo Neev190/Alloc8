@@ -39,12 +39,15 @@ from main import process_case, write_usage_report
 from server.store import RuntimeStore
 from utils.csv_writer import OUTPUT_COLUMNS, CsvOutputWriter
 
+IS_VERCEL = bool(os.environ.get("VERCEL"))
 DATASET_DIR = Path(os.environ.get("DATASET_DIR", str(REPO_ROOT / "dataset")))
 OUTPUT_PATH = Path(os.environ.get("OUTPUT_PATH", str(REPO_ROOT / "output.csv")))
 EVAL_MD_PATH = CODE_DIR / "evaluation" / "evaluation.md"
 USAGE_PATH = CODE_DIR / "evaluation" / "usage_report.md"
 FRONTEND_DIR = CODE_DIR / "frontend"
-DEFAULT_RUNTIME_DB = CODE_DIR / "server" / "runtime.sqlite"
+DEFAULT_RUNTIME_DB = (
+    Path("/tmp/alloc8-runtime.sqlite") if IS_VERCEL else CODE_DIR / "server" / "runtime.sqlite"
+)
 
 
 class ApprovalRequest(BaseModel):
@@ -72,10 +75,16 @@ class AppContext:
 
     def startup(self) -> None:
         with self.lock:
+            if self.state and self.case_order:
+                return
             self.state = build_state(repo_root=REPO_ROOT, dataset_dir=DATASET_DIR)
             self.requests = _load_requests(DATASET_DIR / "marketing_requests.csv")
             self.requests_by_id = {r["case_id"]: r for r in self.requests}
             self.run_pipeline(persist_files=False, trigger_source="startup")
+
+    def ensure_started(self) -> None:
+        if not self.state or not self.case_order:
+            self.startup()
 
     def shutdown(self) -> None:
         with self.lock:
@@ -291,6 +300,13 @@ app = FastAPI(
 )
 
 
+@app.middleware("http")
+async def _ensure_context_ready(request, call_next):
+    if request.url.path.startswith("/api/"):
+        ctx.ensure_started()
+    return await call_next(request)
+
+
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     return {
@@ -415,7 +431,7 @@ def list_approvals() -> dict[str, Any]:
 @app.post("/api/run")
 def run_evaluator() -> dict[str, Any]:
     """Re-run the full 500-case allocation and C0–C7 evaluator pipeline live."""
-    return ctx.run_pipeline(persist_files=True, trigger_source="ui")
+    return ctx.run_pipeline(persist_files=not IS_VERCEL, trigger_source="ui")
 
 
 @app.get("/api/comparisons")
