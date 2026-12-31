@@ -1,0 +1,8 @@
+# Alloc8 dependencies
+# Core batch pipeline (`python code/main.py`) uses Python 3.11+ stdlib only.
+# Optional live web API server (`python code/server/app.py`):
+fastapi>=0.115.0
+uvicorn>=0.30.0
+pydantic>=2.0.0
+# Optional LLM rationale support:
+openai>=2.0.0

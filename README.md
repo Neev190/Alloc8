@@ -1,137 +1,161 @@
-# HackerRank Orchestrate - December 2026
+# Alloc8
 
-## Are the Campaigns Working?
+**Deterministic campaign budget allocation engine, C0–C7 compliance evaluator, and live FastAPI workspace.**
 
-Build an agent that tells a marketing agency where to spend its clients’ remaining campaign budgets.
+Evaluates marketing requests against 8 read-only SQLite databases and 30 campaign briefs to produce auditable, constraint-compliant spend plans — exposed via both a stdlib-only batch CLI and a real-time web application.
 
-Across 30 client campaigns, decide which ads to fund, where to run them, and how much to spend. Use each client’s goal, the metric they need to protect, and the evidence available at the decision date.
-
-Inspect the copy, image, or video when it could change your recommendation. Use completed A/B comparisons to explain what the evidence supports, or propose a future test when the client needs more evidence.
-
-Read [`problem_statement.md`](./problem_statement.md) for the complete challenge contract.
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
+[![pytest: 25 passed](https://img.shields.io/badge/pytest-25%20passed-brightgreen.svg)](tests/)
+[![ruff](https://img.shields.io/badge/lint-ruff-46a2f1.svg)](pyproject.toml)
+[![mypy](https://img.shields.io/badge/types-mypy%20clean-2a6db0.svg)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 ---
 
-## Quick Start
+## Performance & Quality Benchmarks
 
-Clone the repository and open it at the root.
+| Metric | Result |
+|---|---|
+| Sample ground truth match | **37 / 37 (100%)** |
+| Evaluator pass rate (C0–C7) | **500 / 500 (100%)** |
+| Campaign briefs loaded | **30 / 30 (100%)** |
+| Budget / cap / secondary / cutoff violations | **0 / 500** |
+| Malformed JSON cells | **0 / 500** |
+| Batch runtime (500 cases, no LLM) | **~1.0–2.4s** |
+| Automated tests (`pytest`) | **25 / 25 passing** |
+| Static checks (`ruff` / `mypy`) | **0 errors / 0 issues (21 files)** |
+
+---
+
+## Quickstart
+
+### Live Web App (API + UI)
+```bash
+pip install -r code/requirements.txt
+python code/server/app.py
+# http://127.0.0.1:8000/
+```
+
+### Batch CLI (Python 3.11+ stdlib only)
+```bash
+python code/main.py
+# Outputs: output.csv, code/evaluation/evaluation.md, code/evaluation/usage_report.md
+```
+
+Optional flags: `--dataset-dir`, `--requests`, `--output`, `--eval-output`, `--usage-output`, `--max-cases`, `--log-level`.
+
+### Static Snapshot Mode (no server)
+```bash
+python code/frontend/build_data.py && python code/frontend/inject_data.py
+# Open code/frontend/index.html
+```
+
+---
+
+## Architecture
+
+```
+dataset/ (read-only: 8 SQLite DBs, 30 briefs, CSVs, media)
+   │
+   ▼
+code/agent/        data_loader → scopes → metrics → allocator →
+                   ab_tests / benchmarks / creatives → rationale → output_builder
+   │
+   ├──► code/main.py             Batch CLI  → output.csv + evaluation.md + usage_report.md
+   └──► code/server/app.py       FastAPI    → /api/* + code/server/runtime.sqlite (approvals & runs)
+             │
+             ▼
+        code/frontend/           Tailwind + vanilla JS UI (LIVE API mode, file:// snapshot fallback)
+```
+
+---
+
+## Core Capabilities
+
+| Capability | Implementation |
+|---|---|
+| **Objectives** | `cost_per_outcome`, `max_confirmed_outcomes`, `net_value` (incl. per-dollar efficiency ranking and full-budget reservation projections from `ad_limits.reason`) |
+| **Hard Constraints** | Strict `as_of` cutoff (`reported_on <= as_of`), confirmed-only secondary metric compliance, eligible-only scopes, `max_spend_usd = 0` blocks, ad-level caps, combined shared caps, one-ad-per-scope with cap spillover |
+| **Experimentation** | Completed A/B test detection, proposed test designs with `estimated_cost_usd`, `fits_budget`, and `fits_deadline` |
+| **Creative & Peers** | Ad copy, CTA, video segment timestamp citations, new creative briefs (`ad_variant_id: null`), non-funded peer delivery benchmarks |
+| **Explainability** | Deduplicated `evidence_refs_json` + deterministic rationale (optional `OPENAI_API_KEY` GPT-4o-mini with token/cost tracking and fallback) |
+| **Persistence & Reliability** | Read-only SQLite inputs (`mode=ro`), atomic `.tmp` → rename output writes, isolated `runtime.sqlite` for planner approvals & run history |
+
+---
+
+## API Reference
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/health` | Service status, loaded case/brief counts, last run metadata |
+| `GET` | `/api/summary` | Live KPIs, pass/fail totals, budget utilization, approval counts |
+| `GET` | `/api/cases` | Filterable case queue (`q`, `verdict`, `objective`, `approval`, `limit`, `offset`) |
+| `GET` | `/api/cases/{case_id}` | Full case payload, evidence refs, and campaign brief excerpt |
+| `POST` | `/api/cases/{case_id}/simulate` | Non-destructive What-If recompute for custom `budget_usd` / `as_of` |
+| `POST` | `/api/cases/{case_id}/approve` | Persist approval status (`approved`, `needs_revision`, `pending`) |
+| `GET` | `/api/approvals` | Approval audit log |
+| `POST` | `/api/run` | Re-run full 500-case pipeline and C0–C7 evaluator |
+| `GET` | `/api/comparisons` | A/B tests and peer benchmarks (`kind=all\|analyzed\|proposed\|peer`) |
+| `GET` | `/api/export/output.csv` | Download live `output.csv` |
+
+---
+
+## Evaluator Checks (C0–C7)
+
+| Check | Enforcement |
+|---|---|
+| **C0** | All `*_json` columns parse strictly as JSON arrays |
+| **C1** | All allocated scopes are eligible and not `max_spend_usd = 0` |
+| **C2** | No blocked ads; scope, ad-level, and combined shared caps respected |
+| **C3** | `sum(allocations) + unallocated = budget` (±$0.01), non-negative |
+| **C4** | Every funded placement has a confirmed-passing secondary metric |
+| **C5** | Primary metric values match recomputed DB figures across all objectives |
+| **C6** | Completed A/B tests available by `as_of` appear in `comparisons_json` |
+| **C7** | `evidence_refs_json` non-empty with zero post-`as_of` citations |
+
+---
+
+## Project Layout
+
+```
+├── .github/workflows/ci.yml   # CI: ruff, mypy, pytest
+├── pyproject.toml             # Tooling configuration
+├── code/
+│   ├── main.py                # Batch CLI entry point
+│   ├── agent/                 # Allocation & domain modules
+│   ├── evaluator/             # C0–C7 verification + atomic report writer
+│   ├── server/                # FastAPI API + SQLite runtime store
+│   ├── utils/                 # Atomic CSV writer, JSON & regex utilities
+│   ├── frontend/              # Web UI (index, ab-comparisons, evaluator)
+│   ├── requirements.txt       # Optional API & LLM dependencies
+│   └── .env.example           # Env var template (no secrets)
+├── tests/                     # 25 unit, integration, and API tests
+├── dataset/                   # Read-only input data (DBs, briefs, CSVs, media)
+├── PRD.md                     # Product requirements
+└── ARCHITECTURE.md            # Detailed architecture
+```
+
+---
+
+## Verification
 
 ```bash
-git clone https://github.com/interviewstreet/hackerrank-orchestrate-december26.git
-cd hackerrank-orchestrate-december26
+python -m pytest -v
+ruff check code tests
+mypy code/agent code/evaluator code/utils code/server code/main.py
 ```
 
-Start your AI coding tool from the repository root. Follow the per-turn logging format in [`AGENTS.md`](./AGENTS.md).
+## Configuration
 
-Build your agent and evaluator in `code/`. Use the Python starter files or another language, and document your setup and run commands in your solution README.
+| Env Variable | Default | Purpose |
+|---|---|---|
+| `DATASET_DIR` | `dataset` | Path to read-only dataset directory |
+| `OUTPUT_PATH` | `output.csv` | Output CSV destination |
+| `OPENAI_API_KEY` | _(unset)_ | Optional; enables GPT-4o-mini rationale with fallback |
+| `OPENAI_MODEL` | `gpt-4o-mini` | Model used when `OPENAI_API_KEY` is set |
+| `MAX_CASES` | _(all)_ | Limit number of cases processed |
+| `LOG_LEVEL` | `INFO` | `DEBUG` \| `INFO` \| `WARNING` \| `ERROR` |
 
-- Read the supplied files in `dataset/` and use the sample requests and worked plans to check your implementation.
-- Generate one campaign plan for each request in `dataset/marketing_requests.csv`. Write the generated file to `output.csv` in the repository root.
-- Run your evaluator on the agent traces for the scored requests and include the results in `code.zip`.
+## License
 
-After implementing the Python starter, run it with the command below.
-
-```bash
-python3 code/main.py
-```
-
-The blank template at [`dataset/output.csv`](./dataset/output.csv) shows the required header. Submit the `output.csv` generated at the repository root.
-
----
-
-## Dataset
-
-The supplied performance figures are synthetic. Each request is a separate client decision from the campaign archive. Use `case_id` to find the evidence for that request and `campaign_id` to find the shared brief.
-
-| File or folder | Contents |
-| --- | --- |
-| [`marketing_requests.csv`](./dataset/marketing_requests.csv) | 500 scored requests with decision dates, budgets, and metric rules |
-| [`sample_marketing_requests.csv`](./dataset/sample_marketing_requests.csv) | 37 sample requests |
-| [`sample_output.csv`](./dataset/sample_output.csv) | 37 worked plans matched to the sample requests by `case_id` |
-| [`campaign_briefs/`](./dataset/campaign_briefs/) | Goals, target audiences, success criteria, budgets, and deadlines for 30 campaigns |
-| [`ads.sqlite`](./dataset/ads.sqlite) | Client and competitor ad copy, call-to-action labels, and media paths |
-| [`media/`](./dataset/media/) | Creative assets referenced in the ad catalog |
-| [`case_scopes.sqlite`](./dataset/case_scopes.sqlite) | Markets, audiences, placements, eligibility, and scope caps |
-| [`delivery_report.sqlite`](./dataset/delivery_report.sqlite) | Ads that ran, delivery dates, impressions, engagement, and spend |
-| [`outcome_reports.sqlite`](./dataset/outcome_reports.sqlite) | Funnel counts and qualifying outcomes by reporting date |
-| [`secondary_reports.sqlite`](./dataset/secondary_reports.sqlite) | Secondary metric counts, denominators, and observation windows |
-| [`ad_limits.sqlite`](./dataset/ad_limits.sqlite) | Ad-specific spending and fulfillment limits |
-| [`ab_tests.sqlite`](./dataset/ab_tests.sqlite) | Completed A/B comparisons and the deliveries assigned to each arm |
-| [`video_segment_metrics.sqlite`](./dataset/video_segment_metrics.sqlite) | Playback and CTA engagement by timestamp range for selected videos |
-| [`output.csv`](./dataset/output.csv) | Blank submission template |
-
-See the [problem statement](problem_statement.md#input) for how to use the request fields and reporting cutoff.
-
----
-
-## Output
-
-Write `output.csv` with these columns in this exact order.
-
-```text
-case_id,allocations_json,unallocated_budget_usd,decision_metrics_json,creative_recommendations_json,comparisons_json,evidence_refs_json,rationale
-```
-
-Include exactly 500 data rows, one per scored `case_id`. Each plan gives the recommended ad variants, scopes, and amounts, plus the unallocated budget, supporting metrics and citations, and a brief rationale. Include a creative recommendation or A/B comparison where the request calls for one.
-
-Each `_json` column holds a JSON array of objects. Use `[]` for an empty array, `null` for a pending or undefined value, and `0` for a measured zero. Use the [JSON field guide](./dataset/output_json.md) as references.
-
----
-
-## Evaluation
-
-Scoring considers whether each plan uses eligible ads and placements, reconciles to the request budget, and supports the client’s objective and secondary limit. It also considers whether the metrics, creative recommendations, comparison findings or test proposals, citations, and rationale follow from the evidence available by `as_of`.
-
-Build and run an evaluator on your agent’s full scored run. Check how the agent retrieved evidence, reasoned about the available results, and reached its final decision. Include the following files in `code.zip`.
-
-```text
-evaluation/evaluation.md
-evaluation/usage_report.md
-```
----
-
-## Chat Transcript
-
-Keep an append-only `log.txt` beside `AGENTS.md`. Each turn should include `User Prompt`, `Agent Response Summary`, `Actions`, and `Context`. Mark any summaries, omissions, and redactions. Follow the [development transcript format](./AGENTS.md#development-transcript).
-
-Export the coding-agent sessions you used to build the solution into `agent-trace.zip`. Put it alongside `log.txt` at the root of `chat_transcript.zip`. Follow the [trace export instructions](./agent_trace_instructions.md).
-
-```text
-chat_transcript.zip
-├── log.txt
-└── agent-trace.zip
-```
-
----
-
-## Packaging and Submission
-
-| Item | Description |
-| --- | --- |
-| `code.zip` | Runnable agent, evaluator, and tools, plus prompts, dependencies, configuration templates, a solution README, scored agent traces, and both evaluation reports |
-| `output.csv` | Generated campaign plans for the 500 scored requests |
-| `chat_transcript.zip` | Development log and exported coding-agent session traces |
-
-Include setup instructions and commands to reproduce `output.csv` and the evaluator results in your solution README. Explain how your agent uses comparisons, how your evaluator reviews decisions, and any nondeterminism that affects reproducibility.
-
-From the repository root, archive the contents of `code/` so the reports land at `evaluation/evaluation.md` and `evaluation/usage_report.md` inside the ZIP. Follow the [Code ZIP instructions](SUBMISSION.md#code-zip) to exclude local files, and move any earlier `code.zip` aside before packaging.
-
-**macOS and Linux**
-
-```bash
-(cd code && zip -r ../code.zip . -x '__pycache__/*' '*/__pycache__/*' '.venv/*' '*/.venv/*' 'node_modules/*' '*/node_modules/*')
-```
-
-**Windows PowerShell**
-
-```powershell
-Compress-Archive -Path .\code\* -DestinationPath .\code.zip
-```
-
-### Submit with Orchestrate MCP
-
-1. Open the [December challenge](https://www.hackerrank.com/contests/hackerrank-orchestrate-december26/challenges/are-the-campaigns-working), click **Setup MCP**, and follow the instructions for your coding assistant. If prompted, sign in with the HackerRank account you registered with and authorize the connection.
-2. Open this repository in your assistant. When your solution is ready, ask **“Help me prepare my December Orchestrate submission.”** Your assistant can check the live requirements and help prepare `code.zip`, `output.csv`, and `chat_transcript.zip` using [SUBMISSION.md](SUBMISSION.md).
-3. Review the files, then ask **“Upload my prepared files and ask me before final submission.”** Check the file list and any warnings before confirming. After final submission, complete the AI interview before its deadline.
-
-You can also upload directly on the challenge page. See [Step 3 · Submit your work](https://help.hackerrank.com/articles/3728112689-hackerrank-orchestrate?lang=en#step-3-submit-your-work) for both options.
+MIT

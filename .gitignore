@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Generated outputs (reproduce by running python code/main.py)
+output.csv
+sample_output_check.csv
+code/evaluation/evaluation.md
+code/evaluation/usage_report.md
+code/evaluation/sample_evaluation.md
+code/evaluation/sample_usage.md
+code/frontend/data.js
+
+# Submission archives
+code.zip
+chat_transcript.zip
+agent-trace.zip
+agent-trace/
+
+# Competition internals
+log.txt
+*.tmp
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Kiro
+.kiro/settings/mcp.json
+
+# Live API runtime state
+code/server/*.sqlite
+code/server/*.sqlite-*
