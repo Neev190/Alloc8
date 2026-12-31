@@ -11,10 +11,22 @@ from server import app as server_app
 
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
-    tmp_db: Path = tmp_path_factory.mktemp("alloc8_runtime") / "runtime.sqlite"
+    tmp_dir: Path = tmp_path_factory.mktemp("alloc8_runtime")
+    tmp_db = tmp_dir / "runtime.sqlite"
+    orig_out = server_app.OUTPUT_PATH
+    orig_eval = server_app.EVAL_MD_PATH
+    orig_usage = server_app.USAGE_PATH
+    server_app.OUTPUT_PATH = tmp_dir / "output.csv"
+    server_app.EVAL_MD_PATH = tmp_dir / "evaluation.md"
+    server_app.USAGE_PATH = tmp_dir / "usage_report.md"
     server_app.ctx = server_app.AppContext(runtime_db_path=tmp_db)
-    with TestClient(server_app.app) as c:
-        yield c
+    try:
+        with TestClient(server_app.app) as c:
+            yield c
+    finally:
+        server_app.OUTPUT_PATH = orig_out
+        server_app.EVAL_MD_PATH = orig_eval
+        server_app.USAGE_PATH = orig_usage
 
 
 def test_health_and_summary(client: TestClient):

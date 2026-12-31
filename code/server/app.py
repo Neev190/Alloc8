@@ -9,6 +9,8 @@ Run from repository root:
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import sys
@@ -20,7 +22,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -35,7 +37,7 @@ from agent.rationale import init_usage_tracker
 from evaluator.report_writer import EvaluationReportWriter
 from main import process_case, write_usage_report
 from server.store import RuntimeStore
-from utils.csv_writer import CsvOutputWriter
+from utils.csv_writer import OUTPUT_COLUMNS, CsvOutputWriter
 
 DATASET_DIR = Path(os.environ.get("DATASET_DIR", str(REPO_ROOT / "dataset")))
 OUTPUT_PATH = Path(os.environ.get("OUTPUT_PATH", str(REPO_ROOT / "output.csv")))
@@ -436,13 +438,35 @@ def list_comparisons(
 
 
 @app.get("/api/export/output.csv")
-def export_output_csv() -> FileResponse:
-    if not OUTPUT_PATH.exists():
-        raise HTTPException(status_code=404, detail="output.csv has not been generated yet.")
-    return FileResponse(
-        path=str(OUTPUT_PATH),
-        media_type="text/csv",
-        filename="output.csv",
+def export_output_csv() -> Response:
+    if OUTPUT_PATH.exists():
+        return FileResponse(
+            path=str(OUTPUT_PATH),
+            media_type="text/csv",
+            filename="output.csv",
+        )
+    # Fallback: generate CSV in memory when output.csv does not exist yet (e.g. fresh checkout / serverless)
+    buf = io.StringIO()
+    buf.write(",".join(OUTPUT_COLUMNS) + "\n")
+    writer = csv.writer(buf, quoting=csv.QUOTE_ALL)
+    for cid in ctx.case_order:
+        c = ctx.cases_cache[cid]
+        writer.writerow(
+            [
+                c["case_id"],
+                json.dumps(c["allocations"], separators=(",", ":"), ensure_ascii=False),
+                c["unallocated_usd"],
+                json.dumps(c["metrics"], separators=(",", ":"), ensure_ascii=False),
+                json.dumps(c["creative"], separators=(",", ":"), ensure_ascii=False),
+                json.dumps(c["comparisons"], separators=(",", ":"), ensure_ascii=False),
+                json.dumps(c["evidence_refs"], separators=(",", ":"), ensure_ascii=False),
+                c["rationale"],
+            ]
+        )
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="output.csv"'},
     )
 
 
